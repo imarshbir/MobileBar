@@ -31,9 +31,6 @@ declare global {
   }
 }
 
-// Razorpay's Checkout.js is only needed on this one page, so it's
-// loaded on demand rather than as a static <script> tag in index.html —
-// nobody browsing the storefront should have to download it.
 function loadRazorpayScript(): Promise<boolean> {
   return new Promise((resolve) => {
     if (window.Razorpay) return resolve(true);
@@ -46,8 +43,8 @@ function loadRazorpayScript(): Promise<boolean> {
 }
 
 export default function Checkout() {
-  const { profile } = useAuth();
-  const { items, clearCart } = useCart();
+  const { profile, session } = useAuth();
+  const { items, clearCart, isGuestCart, guestEmail } = useCart();
   const { push } = useToast();
   const navigate = useNavigate();
 
@@ -60,24 +57,61 @@ export default function Checkout() {
   const [payingOnline, setPayingOnline] = useState(false);
   const [placingCod, setPlacingCod] = useState(false);
 
-  const missingMobile = !profile?.mobile_number;
+  // =====================================================================
+  // GUEST CHECKOUT HANDLING
+  // =====================================================================
+  const [guestCheckoutEmail, setGuestCheckoutEmail] = useState(guestEmail || '');
+  const [guestCheckoutAddress, setGuestCheckoutAddress] = useState('');
+  const [guestCheckoutPhone, setGuestCheckoutPhone] = useState('');
+  const [guestCheckoutName, setGuestCheckoutName] = useState('');
+
+  // Guest users must provide email before proceeding
+  const hasGuestCheckoutInfo = isGuestCart && 
+    guestCheckoutEmail && 
+    guestCheckoutName && 
+    guestCheckoutPhone && 
+    guestCheckoutAddress;
+
+  // =====================================================================
+  // VALIDATION & DERIVED STATE
+  // =====================================================================
+  const missingMobile = !isGuestCart && !profile?.mobile_number;
   const appliedCouponCode = couponPreview?.is_valid ? couponInput.trim() : null;
 
-  // The price table always reflects exactly what compute_cart_total()
-  // on the server will charge — same function both create-razorpay-
-  // order and finalize_paid_order/checkout use — so nothing shown here
-  // can ever drift from what actually gets charged. Recomputes whenever
-  // the payment method (which changes the ₹99 COD surcharge) or the
-  // applied coupon changes.
+  // =====================================================================
+  // REDIRECT IF NOT AUTHENTICATED AND NO GUEST CART
+  // =====================================================================
+  useEffect(() => {
+    if (!session?.user && !isGuestCart) {
+      navigate('/cart');
+    }
+  }, [session?.user, isGuestCart, navigate]);
+
+  // =====================================================================
+  // COMPUTE CART TOTAL (works for both authenticated and guest)
+  // =====================================================================
   useEffect(() => {
     let cancelled = false;
     (async () => {
       setLoadingTotals(true);
-      const { data, error } = await supabase.rpc('compute_cart_total', {
-        p_customer_id: profile?.id,
-        p_coupon_code: appliedCouponCode,
-        p_payment_method: paymentMethod,
-      });
+      
+      // For guest checkout, use guest email; for authenticated, use profile ID
+      const computeData = isGuestCart 
+        ? { 
+            p_customer_email: guestCheckoutEmail,
+            p_coupon_code: appliedCouponCode,
+            p_payment_method: paymentMethod,
+          }
+        : {
+            p_customer_id: profile?.id,
+            p_coupon_code: appliedCouponCode,
+            p_payment_method: paymentMethod,
+          };
+
+      const rpcFunction = isGuestCart ? 'compute_guest_cart_total' : 'compute_cart_total';
+      
+      const { data, error } = await supabase.rpc(rpcFunction, computeData);
+      
       if (!cancelled) {
         if (!error && data?.[0]) setTotals(data[0] as CartTotals);
         setLoadingTotals(false);
@@ -86,8 +120,11 @@ export default function Checkout() {
     return () => {
       cancelled = true;
     };
-  }, [profile?.id, appliedCouponCode, paymentMethod]);
+  }, [profile?.id, appliedCouponCode, paymentMethod, isGuestCart, guestCheckoutEmail]);
 
+  // =====================================================================
+  // COUPON VALIDATION
+  // =====================================================================
   const handleCheckCoupon = async () => {
     if (!couponInput.trim() || !totals) return;
     setCheckingCoupon(true);
@@ -103,13 +140,19 @@ export default function Checkout() {
     setCouponPreview(data[0] as CouponPreview);
   };
 
-  // Online payment: UPI, cards, netbanking, wallets — all handled
-  // inside Razorpay's own Checkout.js sheet, we never see raw
-  // card/bank details. The order isn't created until payment is
-  // confirmed — see verify-razorpay-payment / razorpay-webhook.
+  // =====================================================================
+  // ONLINE PAYMENT (Razorpay)
+  // =====================================================================
   const handlePayOnline = async () => {
-    if (missingMobile) {
-      push('Add a mobile number to your profile before checking out — delivery needs a contact number.', 'error');
+    // Guest validation
+    if (isGuestCart && !hasGuestCheckoutInfo) {
+      push('Please complete all delivery details', 'error');
+      return;
+    }
+
+    // Authenticated validation
+    if (!isGuestCart && missingMobile) {
+      push('Add a mobile number to your profile before checking out.', 'error');
       return;
     }
 
@@ -128,9 +171,23 @@ export default function Checkout() {
         return;
       }
 
+      // Create Razorpay order (guest or authenticated)
+      const orderBody = isGuestCart
+        ? {
+            coupon_code: appliedCouponCode,
+            guest_email: guestCheckoutEmail,
+            guest_phone: guestCheckoutPhone,
+            guest_name: guestCheckoutName,
+            guest_address: guestCheckoutAddress,
+          }
+        : {
+            coupon_code: appliedCouponCode,
+          };
+
       const { data: orderData, error: orderError } = await supabase.functions.invoke('create-razorpay-order', {
-        body: { coupon_code: appliedCouponCode },
+        body: orderBody,
       });
+
       if (orderError || orderData?.error) {
         push(orderData?.error || 'Could not start payment. Please try again.', 'error');
         return;
@@ -144,9 +201,9 @@ export default function Checkout() {
         name: 'Mobile Bar',
         description: `${items.length} item${items.length !== 1 ? 's' : ''}`,
         prefill: {
-          name: profile?.full_name,
-          email: profile?.email,
-          contact: profile?.mobile_number ?? undefined,
+          name: isGuestCart ? guestCheckoutName : profile?.full_name,
+          email: isGuestCart ? guestCheckoutEmail : profile?.email,
+          contact: isGuestCart ? guestCheckoutPhone : profile?.mobile_number ?? undefined,
         },
         theme: { color: '#065F46' },
         handler: async (response: {
@@ -154,16 +211,23 @@ export default function Checkout() {
           razorpay_payment_id: string;
           razorpay_signature: string;
         }) => {
-          const { data: verifyData, error: verifyError } = await supabase.functions.invoke('verify-razorpay-payment', {
-            body: response,
-          });
+          const verifyBody = isGuestCart
+            ? { ...response, guest_email: guestCheckoutEmail }
+            : response;
+
+          const { data: verifyData, error: verifyError } = await supabase.functions.invoke(
+            'verify-razorpay-payment',
+            { body: verifyBody }
+          );
+
           if (verifyError || verifyData?.error) {
             push(verifyData?.error || 'Payment could not be verified. If money was deducted, it will be refunded.', 'error');
             return;
           }
+
           push('Payment successful — order confirmed!', 'success');
           await clearCart();
-          navigate('/profile');
+          navigate(isGuestCart ? '/' : '/profile');
         },
         modal: {
           ondismiss: () => {
@@ -180,63 +244,150 @@ export default function Checkout() {
     }
   };
 
-  // Cash on Delivery: still goes through the existing checkout() RPC,
-  // which creates the order immediately (now as "confirmed", with
-  // payment_status "pending" until cash is collected at delivery).
+  // =====================================================================
+  // CASH ON DELIVERY
+  // =====================================================================
   const handleCod = async () => {
-    if (missingMobile) {
-      push('Add a mobile number to your profile before checking out — delivery needs a contact number.', 'error');
+    if (isGuestCart && !hasGuestCheckoutInfo) {
+      push('Please complete all delivery details', 'error');
       return;
     }
+
+    if (!isGuestCart && missingMobile) {
+      push('Add a mobile number to your profile before checking out.', 'error');
+      return;
+    }
+
     setPlacingCod(true);
-    const { data, error } = await supabase.rpc('checkout', { p_coupon_code: appliedCouponCode });
+    const { data, error } = await supabase.rpc('checkout', {
+      p_coupon_code: appliedCouponCode,
+      p_payment_method: 'cod',
+    });
     setPlacingCod(false);
 
     if (error) {
       push(error.message || 'Could not place your order. Please try again.', 'error');
       return;
     }
+
     if (!data || data.length === 0) {
       push('Your cart may have already been checked out. Please refresh and try again.', 'error');
       return;
     }
+
     push('Order placed and confirmed!', 'success');
     await clearCart();
-    navigate('/profile');
+    navigate(isGuestCart ? '/' : '/profile');
   };
 
+  // =====================================================================
+  // EMPTY CART CHECK
+  // =====================================================================
   if (items.length === 0) {
     return (
       <div className="container-page py-24 text-center">
         <p className="text-headline-md text-on-surface">Nothing to check out.</p>
+        <button onClick={() => navigate('/cart')} className="btn-primary mt-4">
+          Back to cart
+        </button>
       </div>
     );
   }
 
+  // =====================================================================
+  // RENDER
+  // =====================================================================
   return (
     <div className="container-page max-w-2xl py-xl">
       <h1 className="text-headline-lg text-on-surface">Checkout</h1>
 
+      {/* ============================================================
+          SHIPPING DETAILS (Guest or Authenticated)
+          ============================================================ */}
       <div className="card-surface mt-6 p-6">
         <h2 className="text-headline-md !text-base text-on-surface">Ship to</h2>
-        <p className="mt-2 text-body-md text-on-surface-variant">{profile?.full_name}</p>
-        <p className="text-body-md text-on-surface-variant">{profile?.shipping_address}</p>
-        <p className="text-body-md text-on-surface-variant">
-          {profile?.mobile_number ?? 'No mobile number on file'} · {profile?.email}
-        </p>
-        {missingMobile && (
-          <div className="mt-3 flex items-center justify-between gap-3 rounded-lg bg-amber-50 px-3 py-2 text-label-sm text-amber-800">
-            <span className="flex items-center gap-1.5">
-              <span className="material-symbols-outlined !text-base">warning</span>
-              A mobile number is required for delivery.
-            </span>
-            <button onClick={() => navigate('/profile')} className="font-semibold underline underline-offset-2">
-              Add one
-            </button>
+
+        {isGuestCart ? (
+          // GUEST SHIPPING DETAILS
+          <div className="mt-4 space-y-4">
+            <div>
+              <label className="block text-label-sm font-semibold text-on-surface mb-2">Full name</label>
+              <input
+                type="text"
+                value={guestCheckoutName}
+                onChange={(e) => setGuestCheckoutName(e.target.value)}
+                placeholder="Your full name"
+                className="input-field w-full bg-white"
+              />
+            </div>
+
+            <div>
+              <label className="block text-label-sm font-semibold text-on-surface mb-2">Email</label>
+              <input
+                type="email"
+                value={guestCheckoutEmail}
+                onChange={(e) => setGuestCheckoutEmail(e.target.value)}
+                placeholder="your@email.com"
+                className="input-field w-full bg-white"
+              />
+            </div>
+
+            <div>
+              <label className="block text-label-sm font-semibold text-on-surface mb-2">Phone number</label>
+              <input
+                type="tel"
+                value={guestCheckoutPhone}
+                onChange={(e) => setGuestCheckoutPhone(e.target.value)}
+                placeholder="+91 98765 43210"
+                className="input-field w-full bg-white"
+              />
+            </div>
+
+            <div>
+              <label className="block text-label-sm font-semibold text-on-surface mb-2">Shipping address</label>
+              <textarea
+                value={guestCheckoutAddress}
+                onChange={(e) => setGuestCheckoutAddress(e.target.value)}
+                placeholder="Street address, city, state, pincode"
+                className="input-field w-full bg-white"
+                rows={3}
+              />
+            </div>
+
+            <div className="rounded-lg bg-blue-50 px-3 py-2 text-label-sm text-blue-900">
+              <span className="material-symbols-outlined !text-base mr-2 align-middle">info</span>
+              Checkout as guest. You can create an account anytime to access your order history.
+            </div>
           </div>
+        ) : (
+          // AUTHENTICATED USER SHIPPING DETAILS
+          <>
+            <p className="mt-2 text-body-md text-on-surface-variant">{profile?.full_name}</p>
+            <p className="text-body-md text-on-surface-variant">{profile?.shipping_address}</p>
+            <p className="text-body-md text-on-surface-variant">
+              {profile?.mobile_number ?? 'No mobile number on file'} · {profile?.email}
+            </p>
+            {missingMobile && (
+              <div className="mt-3 flex items-center justify-between gap-3 rounded-lg bg-amber-50 px-3 py-2 text-label-sm text-amber-800">
+                <span className="flex items-center gap-1.5">
+                  <span className="material-symbols-outlined !text-base">warning</span>
+                  A mobile number is required for delivery.
+                </span>
+                <button
+                  onClick={() => navigate('/profile')}
+                  className="font-semibold underline underline-offset-2"
+                >
+                  Add one
+                </button>
+              </div>
+            )}
+          </>
         )}
       </div>
 
+      {/* ============================================================
+          ORDER ITEMS
+          ============================================================ */}
       <div className="card-surface mt-4 divide-y divide-border-soft p-6">
         {items.map((item) => (
           <div key={item.id} className="flex justify-between py-2 text-body-md">
@@ -248,8 +399,9 @@ export default function Checkout() {
         ))}
       </div>
 
-      {/* Payment method — chosen here because it affects the ₹99 COD
-          surcharge shown in the price table right below. */}
+      {/* ============================================================
+          PAYMENT METHOD SELECTION
+          ============================================================ */}
       <div className="card-surface mt-4 p-6">
         <h2 className="text-headline-md !text-base text-on-surface">Payment method</h2>
         <div className="mt-3 grid grid-cols-2 gap-3">
@@ -280,6 +432,9 @@ export default function Checkout() {
         </div>
       </div>
 
+      {/* ============================================================
+          COUPON CODE
+          ============================================================ */}
       <div className="card-surface mt-4 p-6">
         <h2 className="text-headline-md !text-base text-on-surface">Coupon code</h2>
         <div className="mt-2 flex gap-2">
@@ -304,10 +459,9 @@ export default function Checkout() {
         )}
       </div>
 
-      {/* Price breakdown — a real, server-verified table, not an
-          estimate: subtotal, then shipping (with the COD surcharge
-          folded in when that method is selected), then the coupon
-          discount subtracted, then the grand total. */}
+      {/* ============================================================
+          PRICE BREAKDOWN
+          ============================================================ */}
       <div className="card-surface mt-4 overflow-hidden">
         <div className="border-b border-border-soft bg-surface-container-low px-6 py-3">
           <h2 className="text-label-sm font-semibold uppercase tracking-wide text-on-surface-variant">Price Details</h2>
@@ -359,15 +513,30 @@ export default function Checkout() {
         )}
       </div>
 
+      {/* ============================================================
+          PAYMENT BUTTONS
+          ============================================================ */}
       {paymentMethod === 'razorpay' ? (
-        <button onClick={handlePayOnline} disabled={payingOnline || placingCod} className="btn-primary mt-6 w-full !py-4 shadow-3">
+        <button
+          onClick={handlePayOnline}
+          disabled={
+            payingOnline || placingCod || (isGuestCart && !hasGuestCheckoutInfo) || (!isGuestCart && missingMobile)
+          }
+          className="btn-primary mt-6 w-full !py-4 shadow-3"
+        >
           <span className="material-symbols-outlined !text-base" style={{ fontVariationSettings: "'FILL' 1" }}>
             lock
           </span>
           {payingOnline ? 'Opening secure payment…' : totals ? `Pay ${formatPrice(totals.total)}` : 'Pay Online'}
         </button>
       ) : (
-        <button onClick={handleCod} disabled={payingOnline || placingCod} className="btn-primary mt-6 w-full !py-4 shadow-3">
+        <button
+          onClick={handleCod}
+          disabled={
+            payingOnline || placingCod || (isGuestCart && !hasGuestCheckoutInfo) || (!isGuestCart && missingMobile)
+          }
+          className="btn-primary mt-6 w-full !py-4 shadow-3"
+        >
           {placingCod ? 'Placing order…' : 'Place Order (Cash on Delivery)'}
         </button>
       )}

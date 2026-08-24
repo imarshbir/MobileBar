@@ -4,6 +4,7 @@ import Footer from '@/components/Footer';
 import Home from '@/pages/Home';
 import Shop from '@/pages/Shop';
 import Auth from '@/pages/Auth';
+import AuthGate from '@/pages/AuthGate';
 import ProductDetail from '@/pages/ProductDetail';
 import Cart from '@/pages/Cart';
 import Checkout from '@/pages/Checkout';
@@ -45,6 +46,7 @@ export default function App() {
       <Route path="/policies" element={<StorefrontLayout><Policies /></StorefrontLayout>} />
       <Route path="/login" element={<Auth initialTab="login" />} />
       <Route path="/register" element={<Auth initialTab="register" />} />
+      <Route path="/auth-gate" element={<AuthGate />} />
       <Route path="/cart" element={<StorefrontLayout><Cart /></StorefrontLayout>} />
 
       {/* Customer-only */}

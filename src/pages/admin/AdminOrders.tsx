@@ -1,155 +1,437 @@
+// File: src/pages/admin/AdminOrders.tsx
+// Location: src/pages/admin/AdminOrders.tsx
+// Purpose: Admin order management with backend email sending and database tracking
+
 import { useEffect, useState } from 'react';
 import { supabase } from '@/lib/supabaseClient';
-import { Order, OrderStatus } from '@/types';
-import { useToast } from '@/components/Toast';
 import Loader from '@/components/Loader';
-import { exportOrdersToExcel } from '@/utils/exportOrders';
+import { useToast } from '@/components/Toast';
 
-const formatPrice = (n: number) =>
-  new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(n);
+interface Order {
+  id: string;
+  customer_email: string;
+  customer_name: string;
+  customer_mobile: string;
+  shipping_address: string;
+  product_id: string;
+  product_name: string;
+  unit_price: number;
+  quantity: number;
+  total_price: number;
+  status: 'pending' | 'shipped' | 'delivered' | 'cancelled';
+  payment_status: 'pending' | 'completed' | 'failed';
+  created_at: string;
+  updated_at: string;
+  coupon_code?: string;
+  coupon_discount?: number;
+  tracking_number?: string;
+  shipping_service?: string;
+  shipped_date?: string;
+  email_notification_sent?: boolean;
+  email_notification_sent_at?: string;
+}
 
-const STATUSES: OrderStatus[] = ['confirmed', 'shipped', 'delivered', 'cancelled'];
+interface Product {
+  id: string;
+  name: string;
+  image_urls?: string[];
+}
 
 export default function AdminOrders() {
-  const { push } = useToast();
   const [orders, setOrders] = useState<Order[]>([]);
   const [loading, setLoading] = useState(true);
-  const [statusFilter, setStatusFilter] = useState<'all' | OrderStatus>('all');
-  const [exporting, setExporting] = useState(false);
+  const [updatingOrderId, setUpdatingOrderId] = useState<string | null>(null);
+  const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
+  const [showStatusModal, setShowStatusModal] = useState(false);
+  const [newStatus, setNewStatus] = useState<Order['status']>('pending');
+  const [trackingInfo, setTrackingInfo] = useState({
+    trackingNumber: '',
+    shippingService: '',
+    shippedDate: new Date().toISOString().split('T')[0],
+    estimatedDelivery: '',
+  });
+  const { push } = useToast();
 
-  const loadOrders = async () => {
+  // Fetch all orders
+  useEffect(() => {
+    fetchOrders();
+  }, []);
+
+  const fetchOrders = async () => {
     setLoading(true);
-    let query = supabase.from('orders').select('*').order('created_at', { ascending: false });
-    if (statusFilter !== 'all') query = query.eq('status', statusFilter);
-    const { data } = await query;
-    setOrders((data as Order[]) ?? []);
+    const { data, error } = await supabase
+      .from('orders')
+      .select('*')
+      .order('created_at', { ascending: false });
+
+    if (error) {
+      console.error('Error fetching orders:', error);
+      push('Failed to load orders', 'error');
+    } else {
+      setOrders((data as Order[]) || []);
+    }
     setLoading(false);
   };
 
-  useEffect(() => {
-    loadOrders();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [statusFilter]);
+  // Send email via Supabase Edge Function
+  const sendEmailViaBackend = async (order: Order) => {
+    try {
+      console.log('📧 Sending email via Supabase function...');
 
-  const updateStatus = async (orderId: string, status: OrderStatus) => {
-    const { error } = await supabase.from('orders').update({ status }).eq('id', orderId);
-    if (error) {
-      push('Could not update order status.', 'error');
-      return;
+      // Fetch product details for image
+      const { data: productData } = await supabase
+        .from('products')
+        .select('image_urls, name')
+        .eq('id', order.product_id)
+        .single();
+
+      const productImage = productData?.image_urls?.[0] || undefined;
+      const productName = productData?.name || order.product_name;
+
+      // Call Supabase Edge Function
+      const { data, error } = await supabase.functions.invoke('send-order-notification', {
+        body: {
+          orderId: order.id,
+          customerEmail: order.customer_email,
+          customerName: order.customer_name,
+          trackingNumber: trackingInfo.trackingNumber || undefined,
+          shippingService: trackingInfo.shippingService || undefined,
+          shippedDate: trackingInfo.shippedDate,
+          productName: productName,
+          productImage: productImage,
+          estimatedDelivery: trackingInfo.estimatedDelivery || undefined,
+        },
+      });
+
+      if (error) {
+        throw new Error(error.message);
+      }
+
+      console.log('✅ Email sent successfully:', data);
+      return { success: true, data };
+    } catch (error) {
+      console.error('❌ Error sending email:', error);
+      throw error;
     }
-    setOrders((os) => os.map((o) => (o.id === orderId ? { ...o, status } : o)));
-    push('Order status updated.', 'success');
   };
 
+  // Update order status and send email
+  const handleStatusChange = async () => {
+    if (!selectedOrder) return;
+
+    setUpdatingOrderId(selectedOrder.id);
+
+    try {
+      // Step 1: Update order status in database
+      console.log('📝 Updating order status...');
+      const { error: updateError } = await supabase
+        .from('orders')
+        .update({
+          status: newStatus,
+          tracking_number: trackingInfo.trackingNumber || null,
+          shipping_service: trackingInfo.shippingService || null,
+          shipped_date: newStatus === 'shipped' ? trackingInfo.shippedDate : null,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', selectedOrder.id);
+
+      if (updateError) throw updateError;
+      console.log('✅ Order status updated');
+
+      // Step 2: Send email if status changed to "shipped"
+      if (newStatus === 'shipped') {
+        try {
+          console.log('📧 Sending shipment email...');
+          await sendEmailViaBackend(selectedOrder);
+
+          // Step 3: Mark email as sent in database
+          console.log('💾 Updating email sent status in database...');
+          const { error: emailStatusError } = await supabase
+            .from('orders')
+            .update({
+              email_notification_sent: true,
+              email_notification_sent_at: new Date().toISOString(),
+            })
+            .eq('id', selectedOrder.id);
+
+          if (emailStatusError) {
+            console.warn('Warning: Could not update email status in database:', emailStatusError);
+          } else {
+            console.log('✅ Email status updated in database');
+          }
+        } catch (emailError) {
+          console.error('❌ Error in email process:', emailError);
+          push('Order updated but email sending failed', 'info');
+        }
+      }
+
+      // Step 4: Update local state
+      const updatedOrder = {
+        ...selectedOrder,
+        status: newStatus,
+        tracking_number: trackingInfo.trackingNumber,
+        shipping_service: trackingInfo.shippingService,
+        shipped_date: trackingInfo.shippedDate,
+        ...(newStatus === 'shipped' && {
+          email_notification_sent: true,
+          email_notification_sent_at: new Date().toISOString(),
+        }),
+      };
+
+      setOrders(
+        orders.map((order) =>
+          order.id === selectedOrder.id ? updatedOrder : order
+        )
+      );
+
+      push(
+        `Order status updated to ${newStatus}${
+          newStatus === 'shipped' ? ' and notification sent to buyer' : ''
+        }`,
+        'success'
+      );
+      setShowStatusModal(false);
+      setSelectedOrder(null);
+    } catch (error) {
+      console.error('Error updating order:', error);
+      push('Failed to update order status', 'error');
+    } finally {
+      setUpdatingOrderId(null);
+    }
+  };
+
+  // Open status change modal
+  const openStatusModal = (order: Order) => {
+    setSelectedOrder(order);
+    setNewStatus(order.status);
+    setTrackingInfo({
+      trackingNumber: order.tracking_number || '',
+      shippingService: order.shipping_service || '',
+      shippedDate: order.shipped_date
+        ? new Date(order.shipped_date).toISOString().split('T')[0]
+        : new Date().toISOString().split('T')[0],
+      estimatedDelivery: '',
+    });
+    setShowStatusModal(true);
+  };
+
+  if (loading) return <Loader label="Loading orders" />;
+
   return (
-    <div>
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    <div className="space-y-6 p-6">
+      <div>
         <h1 className="text-headline-lg text-on-surface">Orders</h1>
-        <div className="flex items-center gap-2">
-          <select
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value as typeof statusFilter)}
-            className="input-field w-auto bg-white !py-2 text-label-sm"
-          >
-            <option value="all">All statuses</option>
-            {STATUSES.map((s) => (
-              <option key={s} value={s}>
-                {s[0].toUpperCase() + s.slice(1)}
-              </option>
-            ))}
-          </select>
-          <button
-            onClick={() => {
-              setExporting(true);
-              exportOrdersToExcel(orders, statusFilter === 'all' ? 'mobile-bar-sales' : `mobile-bar-sales-${statusFilter}`).finally(() =>
-                setExporting(false)
-              );
-            }}
-            disabled={orders.length === 0 || exporting}
-            className="btn-secondary"
-            title="Download an Excel report of the orders currently shown"
-          >
-            <span className="material-symbols-outlined !text-base">download</span>
-            {exporting ? 'Preparing…' : 'Export to Excel'}
-          </button>
-        </div>
+        <p className="mt-1 text-body-md text-on-surface-variant">
+          Manage customer orders and send shipment notifications
+        </p>
       </div>
-      <p className="mt-1 text-body-md text-on-surface-variant">Every incoming purchase, with delivery details.</p>
 
-      {loading ? (
-        <Loader label="Loading orders" />
-      ) : orders.length === 0 ? (
-        <p className="mt-6 text-body-md text-on-surface-variant">No orders found.</p>
-      ) : (
-        <div className="mt-6 flex flex-col gap-3">
-          {orders.map((o) => (
-            <div key={o.id} className="card-surface p-5">
-              <div className="flex flex-wrap items-start justify-between gap-4">
-                <div>
-                  <p className="text-caption uppercase tracking-wide text-on-surface-variant">Order #{o.id.slice(0, 8)}</p>
-                  <p className="mt-1 text-label-sm font-semibold text-on-surface">{o.product_name}</p>
-                  <p className="text-caption text-on-surface-variant">
-                    Qty {o.quantity} · Unit {formatPrice(o.unit_price)} · Total {formatPrice(o.total_price)}
-                  </p>
-                </div>
-                <div className="flex items-center gap-2">
+      {/* Orders Table */}
+      <div className="card-surface overflow-x-auto">
+        <table className="w-full">
+          <thead>
+            <tr className="border-b border-border-soft">
+              <th className="px-4 py-3 text-left text-label-sm font-semibold text-on-surface">Order ID</th>
+              <th className="px-4 py-3 text-left text-label-sm font-semibold text-on-surface">Customer</th>
+              <th className="px-4 py-3 text-left text-label-sm font-semibold text-on-surface">Product</th>
+              <th className="px-4 py-3 text-left text-label-sm font-semibold text-on-surface">Amount</th>
+              <th className="px-4 py-3 text-left text-label-sm font-semibold text-on-surface">Status</th>
+              <th className="px-4 py-3 text-left text-label-sm font-semibold text-on-surface">Email</th>
+              <th className="px-4 py-3 text-left text-label-sm font-semibold text-on-surface">Payment</th>
+              <th className="px-4 py-3 text-left text-label-sm font-semibold text-on-surface">Date</th>
+              <th className="px-4 py-3 text-left text-label-sm font-semibold text-on-surface">Action</th>
+            </tr>
+          </thead>
+          <tbody>
+            {orders.map((order) => (
+              <tr key={order.id} className="border-b border-border-soft hover:bg-surface-container-low">
+                <td className="px-4 py-3 text-body-sm text-on-surface font-mono">#{order.id.slice(0, 8)}</td>
+                <td className="px-4 py-3">
+                  <div className="text-body-sm text-on-surface">{order.customer_name}</div>
+                  <div className="text-caption text-on-surface-variant">{order.customer_email}</div>
+                </td>
+                <td className="px-4 py-3 text-body-sm text-on-surface">{order.product_name}</td>
+                <td className="px-4 py-3 text-body-sm font-semibold text-on-surface">
+                  ₹{order.total_price.toLocaleString('en-IN')}
+                </td>
+                <td className="px-4 py-3">
                   <span
-                    className={`flex items-center gap-1 rounded-full px-2.5 py-1 text-caption font-semibold ${
-                      o.payment_status === 'paid'
-                        ? 'bg-primary/10 text-primary'
-                        : o.payment_status === 'refunded'
-                        ? 'bg-secondary-container text-on-secondary-container'
-                        : o.payment_status === 'failed'
-                        ? 'bg-error-container text-on-error-container'
-                        : 'bg-amber-50 text-amber-700'
+                    className={`inline-flex items-center rounded-full px-3 py-1 text-label-sm font-semibold ${
+                      order.status === 'delivered'
+                        ? 'bg-primary text-on-primary'
+                        : order.status === 'shipped'
+                          ? 'bg-blue-100 text-blue-900'
+                          : order.status === 'cancelled'
+                            ? 'bg-error text-on-error'
+                            : 'bg-amber-100 text-amber-900'
                     }`}
-                    title={`Payment method: ${o.payment_method || 'unknown'}`}
                   >
-                    <span className="material-symbols-outlined !text-sm">
-                      {o.payment_method === 'razorpay' ? 'credit_card' : 'payments'}
-                    </span>
-                    {o.payment_method === 'razorpay' ? 'Paid Online' : o.payment_method === 'cod' ? 'Cash on Delivery' : o.payment_method || '—'}
-                    {o.payment_status === 'pending' && o.payment_method === 'cod' ? ' · Payment Pending' : ''}
-                    {o.payment_status === 'refunded' ? ' · Refunded' : ''}
-                    {o.payment_status === 'failed' ? ' · Failed' : ''}
+                    {order.status.charAt(0).toUpperCase() + order.status.slice(1)}
                   </span>
-                  <select
-                    value={o.status}
-                    onChange={(e) => updateStatus(o.id, e.target.value as OrderStatus)}
-                    className="input-field w-auto bg-white !py-1.5 text-caption"
+                </td>
+                <td className="px-4 py-3">
+                  {order.email_notification_sent ? (
+                    <div className="flex items-center gap-2">
+                      <span className="inline-block w-2 h-2 bg-green-500 rounded-full"></span>
+                      <span className="text-green-700 font-medium text-body-sm">✅ Sent</span>
+                    </div>
+                  ) : (
+                    <div className="flex items-center gap-2">
+                      <span className="inline-block w-2 h-2 bg-yellow-500 rounded-full"></span>
+                      <span className="text-yellow-700 font-medium text-body-sm">⏳ Pending</span>
+                    </div>
+                  )}
+                  {order.email_notification_sent_at && (
+                    <div className="text-caption text-gray-500 mt-1">
+                      {new Date(order.email_notification_sent_at).toLocaleDateString('en-IN')}
+                    </div>
+                  )}
+                </td>
+                <td className="px-4 py-3">
+                  <span
+                    className={`inline-flex items-center rounded-full px-3 py-1 text-label-sm font-semibold ${
+                      order.payment_status === 'completed'
+                        ? 'bg-primary text-on-primary'
+                        : order.payment_status === 'failed'
+                          ? 'bg-error text-on-error'
+                          : 'bg-amber-100 text-amber-900'
+                    }`}
                   >
-                    {STATUSES.map((s) => (
-                      <option key={s} value={s}>
-                        {s[0].toUpperCase() + s.slice(1)}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+                    {order.payment_status.charAt(0).toUpperCase() + order.payment_status.slice(1)}
+                  </span>
+                </td>
+                <td className="px-4 py-3 text-body-sm text-on-surface-variant">
+                  {new Date(order.created_at).toLocaleDateString()}
+                </td>
+                <td className="px-4 py-3">
+                  <button
+                    onClick={() => openStatusModal(order)}
+                    className="text-primary hover:underline text-label-sm font-semibold"
+                  >
+                    Update
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      {/* Status Update Modal */}
+      {showStatusModal && selectedOrder && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
+          <div className="card-surface max-w-md w-full mx-4 p-6">
+            <h2 className="text-headline-md text-on-surface mb-4">Update Order Status</h2>
+
+            <div className="space-y-4">
+              {/* Order Info */}
+              <div className="bg-surface-container-low p-4 rounded-lg">
+                <p className="text-body-sm text-on-surface-variant">Order ID</p>
+                <p className="text-body-md font-semibold text-on-surface">#{selectedOrder.id.slice(0, 8)}</p>
               </div>
 
-              <div className="mt-4 grid grid-cols-1 gap-3 border-t border-border-soft pt-4 text-body-md sm:grid-cols-3">
-                <div>
-                  <p className="flex items-center gap-1 text-caption uppercase tracking-wide text-on-surface-variant">
-                    <span className="material-symbols-outlined !text-sm">person</span>Customer
-                  </p>
-                  <p className="mt-0.5 text-on-surface">{o.customer_name}</p>
-                </div>
-                <div>
-                  <p className="flex items-center gap-1 text-caption uppercase tracking-wide text-on-surface-variant">
-                    <span className="material-symbols-outlined !text-sm">call</span>Contact
-                  </p>
-                  <p className="mt-0.5 text-on-surface">{o.customer_mobile}</p>
-                </div>
-                <div>
-                  <p className="flex items-center gap-1 text-caption uppercase tracking-wide text-on-surface-variant">
-                    <span className="material-symbols-outlined !text-sm">location_on</span>Delivery address
-                  </p>
-                  <p className="mt-0.5 text-on-surface">{o.shipping_address}</p>
-                </div>
+              {/* Status Dropdown */}
+              <div>
+                <label className="block text-label-sm font-semibold text-on-surface mb-2">Status</label>
+                <select
+                  value={newStatus}
+                  onChange={(e) => setNewStatus(e.target.value as Order['status'])}
+                  className="input-field w-full"
+                >
+                  <option value="pending">Pending</option>
+                  <option value="shipped">Shipped</option>
+                  <option value="delivered">Delivered</option>
+                  <option value="cancelled">Cancelled</option>
+                </select>
               </div>
-              <p className="mt-3 text-caption text-on-surface-variant">Placed {new Date(o.created_at).toLocaleString()}</p>
+
+              {/* Tracking Info - Show only if status is "shipped" */}
+              {newStatus === 'shipped' && (
+                <div className="bg-blue-50 p-4 rounded-lg border border-blue-200 space-y-3">
+                  <p className="text-body-sm font-semibold text-blue-900">Shipment Details</p>
+
+                  <div>
+                    <label className="block text-label-sm font-semibold text-on-surface mb-1">Tracking Number</label>
+                    <input
+                      type="text"
+                      value={trackingInfo.trackingNumber}
+                      onChange={(e) =>
+                        setTrackingInfo({ ...trackingInfo, trackingNumber: e.target.value })
+                      }
+                      placeholder="e.g., TRK123456789"
+                      className="input-field w-full text-body-sm"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-label-sm font-semibold text-on-surface mb-1">Shipping Service</label>
+                    <select
+                      value={trackingInfo.shippingService}
+                      onChange={(e) =>
+                        setTrackingInfo({ ...trackingInfo, shippingService: e.target.value })
+                      }
+                      className="input-field w-full"
+                    >
+                      <option value="">Select service...</option>
+                      <option value="India Post">India Post</option>
+                      <option value="DHL">DHL</option>
+                      <option value="FedEx">FedEx</option>
+                      <option value="Courier">Courier</option>
+                      <option value="Speed Post">Speed Post</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-label-sm font-semibold text-on-surface mb-1">Shipped Date</label>
+                    <input
+                      type="date"
+                      value={trackingInfo.shippedDate}
+                      onChange={(e) =>
+                        setTrackingInfo({ ...trackingInfo, shippedDate: e.target.value })
+                      }
+                      className="input-field w-full"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-label-sm font-semibold text-on-surface mb-1">
+                      Estimated Delivery (Optional)
+                    </label>
+                    <input
+                      type="date"
+                      value={trackingInfo.estimatedDelivery}
+                      onChange={(e) =>
+                        setTrackingInfo({ ...trackingInfo, estimatedDelivery: e.target.value })
+                      }
+                      className="input-field w-full"
+                    />
+                  </div>
+
+                  <p className="text-caption text-blue-800">
+                    📧 An email with tracking details will be sent to {selectedOrder.customer_email}
+                  </p>
+                </div>
+              )}
             </div>
-          ))}
+
+            {/* Buttons */}
+            <div className="mt-6 flex gap-3">
+              <button
+                onClick={() => setShowStatusModal(false)}
+                disabled={updatingOrderId === selectedOrder.id}
+                className="btn-secondary flex-1"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={handleStatusChange}
+                disabled={updatingOrderId === selectedOrder.id}
+                className="btn-primary flex-1"
+              >
+                {updatingOrderId === selectedOrder.id ? 'Updating...' : 'Update Status'}
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

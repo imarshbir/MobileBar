@@ -51,7 +51,11 @@ export default function Auth({ initialTab }: { initialTab: Tab }) {
       return;
     }
     push('Welcome back!', 'success');
-    navigate(from, { replace: true });
+    if (location.state?.from === '/checkout') {
+      navigate(location.state.from);
+    } else {
+      navigate('/');
+    }
   };
 
   const handleRegister = async (e: FormEvent) => {

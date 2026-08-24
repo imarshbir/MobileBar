@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
 import { supabase } from '@/lib/supabaseClient';
 import { Category, Brand, Product } from '@/types';
+import { displayCategoryName } from '@/utils/displayCategoryName';
 import ProductCard from '@/components/ProductCard';
 import Loader from '@/components/Loader';
 
@@ -69,7 +70,7 @@ export default function Shop() {
     <div className="container-page py-xl">
       <div className="mb-lg">
         <p className="eyebrow">Shop</p>
-        <h1 className="mt-1 text-headline-lg text-on-surface">{category?.name ?? 'All Products'}</h1>
+        <h1 className="mt-1 text-headline-lg text-on-surface">{displayCategoryName(category) || 'All Products'}</h1>
         {category?.description && <p className="mt-1 max-w-lg text-body-md text-on-surface-variant">{category.description}</p>}
       </div>
 

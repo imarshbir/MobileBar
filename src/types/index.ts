@@ -145,7 +145,8 @@ export interface Order {
 
 export interface CartItem {
   id: string;
-  customer_id: string;
+  customer_id?: string;
+  guest_token?: string;
   product_id: string;
   quantity: number;
   created_at: string;
