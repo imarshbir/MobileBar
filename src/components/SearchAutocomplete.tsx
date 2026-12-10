@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '@/lib/supabaseClient';
-import { Product, Brand, Category } from '@/types';
+import { searchProductsCascade } from '@/lib/searchService';
 
 interface SearchSuggestion {
   id: string;
@@ -11,6 +11,35 @@ interface SearchSuggestion {
   price?: number;
   count?: number;
   slug?: string;
+  description?: string;
+  matchType?: 'exact' | 'fuzzy';
+}
+
+function HighlightText({ text, query }: { text: string; query: string }) {
+  const terms = query
+    .trim()
+    .split(/\s+/)
+    .filter((t) => t.length > 1)
+    .map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+
+  if (terms.length === 0) return <>{text}</>;
+
+  const regex = new RegExp(`(${terms.join('|')})`, 'gi');
+  const parts = text.split(regex);
+
+  return (
+    <>
+      {parts.map((part, i) =>
+        regex.test(part) ? (
+          <mark key={i} className="bg-primary/15 text-primary font-semibold rounded px-0.5">
+            {part}
+          </mark>
+        ) : (
+          <span key={i}>{part}</span>
+        )
+      )}
+    </>
+  );
 }
 
 const debounce = (func: Function, wait: number) => {
@@ -29,7 +58,9 @@ export default function SearchAutocomplete() {
   const [showSuggestions, setShowSuggestions] = useState(false);
   const [selectedIndex, setSelectedIndex] = useState(-1);
   const [trendingProducts, setTrendingProducts] = useState<SearchSuggestion[]>([]);
+  const [didYouMean, setDidYouMean] = useState<string | null>(null);
   const searchRef = useRef<HTMLDivElement>(null);
+  const abortControllerRef = useRef<AbortController | null>(null);
 
   // Load trending products on mount
   useEffect(() => {
@@ -90,6 +121,7 @@ export default function SearchAutocomplete() {
   const fetchSuggestions = useCallback(
     debounce(async (searchQuery: string) => {
       if (!searchQuery.trim()) {
+        setDidYouMean(null);
         setSuggestions([
           ...getRecentSearches(),
           ...trendingProducts,
@@ -98,30 +130,38 @@ export default function SearchAutocomplete() {
         return;
       }
 
+      abortControllerRef.current?.abort();
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
+
       setLoading(true);
       try {
-        const likeQ = `%${searchQuery.trim()}%`;
+        const trimmed = searchQuery.trim();
+        const likeQ = `%${trimmed}%`;
         const results: SearchSuggestion[] = [];
 
-        // Fetch matching products
-        const { data: productMatches } = await supabase
-          .from('products')
-          .select('id, name, image, price')
-          .ilike('name', likeQ)
-          .eq('is_active', true)
-          .limit(6);
+        // Cascading product search: Postgres FTS -> Typesense/Meilisearch -> Elasticsearch -> ILIKE
+        const productRes = await searchProductsCascade(trimmed, 6, controller.signal);
+        if (controller.signal.aborted) return;
 
-        if (productMatches) {
-          productMatches.forEach((p: any) => {
-            results.push({
-              id: p.id,
-              title: p.name,
-              type: 'product',
-              image: p.image,
-              price: p.price,
-            });
+        setDidYouMean(
+          productRes.didYouMean &&
+            productRes.didYouMean.toLowerCase() !== trimmed.toLowerCase()
+            ? productRes.didYouMean
+            : null
+        );
+
+        productRes.hits.forEach((p) => {
+          results.push({
+            id: p.id,
+            title: p.name,
+            type: 'product',
+            image: p.image,
+            price: p.price,
+            description: p.description,
+            matchType: p.matchType,
           });
-        }
+        });
 
         // Fetch matching brands
         const { data: brandMatches } = await supabase
@@ -290,6 +330,25 @@ export default function SearchAutocomplete() {
       {/* Autocomplete Dropdown */}
       {showSuggestions && suggestions.length > 0 && (
         <div className="absolute top-full mt-3 w-full rounded-lg bg-white shadow-xl z-50 max-h-[500px] overflow-y-auto border border-border-soft">
+          {/* Did you mean banner */}
+          {didYouMean && query.trim() && (
+            <div className="px-4 py-2.5 bg-primary/5 border-b border-border-soft flex items-center justify-between gap-2 text-body-sm">
+              <span className="text-on-surface-variant">
+                Did you mean{' '}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setQuery(didYouMean);
+                    fetchSuggestions(didYouMean);
+                  }}
+                  className="font-semibold text-primary hover:underline"
+                >
+                  {didYouMean}
+                </button>
+                ?
+              </span>
+            </div>
+          )}
           {/* Recent Searches */}
           {suggestions.some((s) => s.type === 'recent') && (
             <>
@@ -340,9 +399,23 @@ export default function SearchAutocomplete() {
                       <span className="material-symbols-outlined text-outline">shopping_bag</span>
                     )}
                     <div className="flex-1 min-w-0">
-                      <p className="text-body-sm text-on-surface truncate">{suggestion.title}</p>
-                      {suggestion.price && (
-                        <p className="text-caption text-primary font-semibold">₹{suggestion.price.toLocaleString()}</p>
+                      <div className="flex items-center gap-2">
+                        <p className="text-body-sm text-on-surface truncate">
+                          <HighlightText text={suggestion.title} query={query} />
+                        </p>
+                        {suggestion.matchType === 'fuzzy' && (
+                          <span className="shrink-0 rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-medium text-amber-700 border border-amber-200">
+                            Closest match
+                          </span>
+                        )}
+                      </div>
+                      {suggestion.description && (
+                        <p className="text-caption text-on-surface-variant truncate mt-0.5">
+                          <HighlightText text={suggestion.description} query={query} />
+                        </p>
+                      )}
+                      {suggestion.price !== undefined && (
+                        <p className="text-caption text-primary font-semibold mt-0.5">₹{suggestion.price.toLocaleString()}</p>
                       )}
                     </div>
                   </button>
@@ -367,7 +440,9 @@ export default function SearchAutocomplete() {
                     } border-b border-border-soft/50`}
                   >
                     <span className="material-symbols-outlined text-primary">brand_awareness</span>
-                    <p className="text-body-sm text-on-surface">{suggestion.title}</p>
+                    <p className="text-body-sm text-on-surface">
+                      <HighlightText text={suggestion.title} query={query} />
+                    </p>
                   </button>
                 ))}
             </>
@@ -390,7 +465,9 @@ export default function SearchAutocomplete() {
                     } border-b border-border-soft/50`}
                   >
                     <span className="material-symbols-outlined text-outline">category</span>
-                    <p className="text-body-sm text-on-surface">{suggestion.title}</p>
+                    <p className="text-body-sm text-on-surface">
+                      <HighlightText text={suggestion.title} query={query} />
+                    </p>
                   </button>
                 ))}
             </>
