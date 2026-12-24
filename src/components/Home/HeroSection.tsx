@@ -4,19 +4,19 @@ export default function HeroSection() {
   const HERO_IMAGE = (import.meta.env.VITE_HERO_IMAGE as string) || '';
 
   return (
-    <section 
+    <section
       className={`relative overflow-hidden rounded-lg border border-border-soft ${HERO_IMAGE ? 'bg-cover bg-center' : 'bg-primary'}`}
-      style={HERO_IMAGE ? { 
+      style={HERO_IMAGE ? {
         backgroundImage: `url('${HERO_IMAGE}')`,
         backgroundSize: 'cover',
-        backgroundPosition: 'center',
+        backgroundPosition: 'centre',
         backgroundAttachment: 'fixed'
       } : undefined}
     >
       {HERO_IMAGE && (
         <div className="absolute inset-0 bg-black/25" />
       )}
-      
+
       <div className="container-page relative z-10 grid gap-10 py-xl lg:grid-cols-[1.1fr_0.9fr] lg:items-center">
         <div>
           <div className="mb-md inline-flex items-center gap-1.5 rounded-full bg-white/10 px-4 py-1.5 backdrop-blur-md">
