@@ -1,4 +1,5 @@
 import { Routes, Route } from 'react-router-dom';
+import { Analytics } from '@vercel/analytics/react';
 import Header from '@/components/Header';
 import Footer from '@/components/Footer';
 import Home from '@/pages/Home';
@@ -35,7 +36,8 @@ function StorefrontLayout({ children }: { children: React.ReactNode }) {
 
 export default function App() {
   return (
-    <Routes>
+    <>
+      <Routes>
       {/* Public storefront */}
       <Route path="/" element={<StorefrontLayout><Home /></StorefrontLayout>} />
       <Route path="/shop/:categorySlug" element={<StorefrontLayout><Shop /></StorefrontLayout>} />
@@ -99,6 +101,8 @@ export default function App() {
       </Route>
 
       <Route path="*" element={<StorefrontLayout><NotFound /></StorefrontLayout>} />
-    </Routes>
+      </Routes>
+      <Analytics />
+    </>
   );
 }
