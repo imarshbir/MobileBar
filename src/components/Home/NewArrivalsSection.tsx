@@ -46,13 +46,13 @@ export default function NewArrivalsSection() {
   if (products.length === 0) return null;
 
   return (
-    <section className="border border-border-soft rounded-lg bg-white p-lg shadow-sm">
+    <section className="border border-border-soft rounded-lg bg-white py-lg sm:p-lg shadow-sm">
       <div className="container-page">
         <div className="mb-lg flex items-center gap-2">
           <span className="material-symbols-outlined text-primary">new_releases</span>
           <h2 className="text-headline-lg !text-2xl text-on-surface">New Arrivals</h2>
         </div>
-        <div className="grid grid-cols-2 gap-md sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+        <div className="grid grid-cols-2 gap-3 sm:gap-md sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
           {products.map((p) => (
             <ProductCard key={p.id} product={p} />
           ))}

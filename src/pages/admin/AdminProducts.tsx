@@ -3,6 +3,7 @@ import { supabase } from '@/lib/supabaseClient';
 import { Product, Category, Brand } from '@/types';
 import { useToast } from '@/components/Toast';
 import Loader from '@/components/Loader';
+import { getThumbnailUrl, prepareProductImageUpload } from '@/utils/imageOptimization';
 
 const formatPrice = (n: number) =>
   new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(n);
@@ -52,6 +53,7 @@ export default function AdminProducts() {
   const [brands, setBrands] = useState<Brand[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState('all');
   const [modalOpen, setModalOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState(emptyForm);
@@ -76,7 +78,11 @@ export default function AdminProducts() {
     loadAll();
   }, []);
 
-  const filtered = products.filter((p) => p.name.toLowerCase().includes(search.toLowerCase()));
+  const filtered = products.filter((p) => {
+    const matchesSearch = p.name.toLowerCase().includes(search.toLowerCase());
+    const matchesCategory = categoryFilter === 'all' || p.category_id === categoryFilter;
+    return matchesSearch && matchesCategory;
+  });
 
   const openCreate = () => {
     setEditingId(null);
@@ -116,14 +122,43 @@ export default function AdminProducts() {
   const uploadImages = async (): Promise<string[]> => {
     const urls: string[] = [];
     for (const file of imageFiles) {
-      const path = `${Date.now()}-${Math.random().toString(36).slice(2)}-${file.name.replace(/\s+/g, '-')}`;
-      const { error } = await supabase.storage.from('product-images').upload(path, file, { cacheControl: '3600' });
-      if (error) {
-        push(`Image upload failed: ${error.message}`, 'error');
-        continue;
+      const baseName = `${Date.now()}-${Math.random().toString(36).slice(2)}-${file.name
+        .replace(/\.[^/.]+$/, '')
+        .replace(/[^a-zA-Z0-9_-]+/g, '-')}`;
+      const prepared = await prepareProductImageUpload(file);
+
+      if (prepared && prepared.extension === 'webp') {
+        const mainPath = `${baseName}__1200.webp`;
+        const thumbPath = `${baseName}__300.webp`;
+        const [mainRes, thumbRes] = await Promise.all([
+          supabase.storage.from('product-images').upload(mainPath, prepared.mainBlob, {
+            cacheControl: '31536000',
+            contentType: 'image/webp',
+          }),
+          supabase.storage.from('product-images').upload(thumbPath, prepared.thumbBlob, {
+            cacheControl: '31536000',
+            contentType: 'image/webp',
+          }),
+        ]);
+        if (mainRes.error) {
+          push(`Image upload failed: ${mainRes.error.message}`, 'error');
+          continue;
+        }
+        if (thumbRes.error) {
+          console.warn('Thumbnail upload failed, continuing with main image:', thumbRes.error.message);
+        }
+        const { data } = supabase.storage.from('product-images').getPublicUrl(mainPath);
+        urls.push(data.publicUrl);
+      } else {
+        const path = `${Date.now()}-${Math.random().toString(36).slice(2)}-${file.name.replace(/\s+/g, '-')}`;
+        const { error } = await supabase.storage.from('product-images').upload(path, file, { cacheControl: '31536000' });
+        if (error) {
+          push(`Image upload failed: ${error.message}`, 'error');
+          continue;
+        }
+        const { data } = supabase.storage.from('product-images').getPublicUrl(path);
+        urls.push(data.publicUrl);
       }
-      const { data } = supabase.storage.from('product-images').getPublicUrl(path);
-      urls.push(data.publicUrl);
     }
     return urls;
   };
@@ -201,7 +236,20 @@ export default function AdminProducts() {
     <div>
       <div className="flex flex-wrap items-center justify-between gap-4">
         <h1 className="text-headline-lg text-on-surface">Inventory Management</h1>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <select
+            value={categoryFilter}
+            onChange={(e) => setCategoryFilter(e.target.value)}
+            aria-label="Filter by category"
+            className="input-field w-44 bg-white"
+          >
+            <option value="all">All Categories</option>
+            {categories.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+              </option>
+            ))}
+          </select>
           <div className="relative">
             <span className="material-symbols-outlined absolute left-3.5 top-1/2 -translate-y-1/2 text-outline">search</span>
             <input
@@ -240,8 +288,16 @@ export default function AdminProducts() {
                 return (
                   <tr key={p.id} className="text-on-surface">
                     <td className="flex items-center gap-3 px-4 py-3">
-                      <div className="h-10 w-10 overflow-hidden rounded-md bg-surface-container-low">
-                        {p.image_urls?.[0] && <img src={p.image_urls[0]} className="h-full w-full object-cover" alt="" />}
+                      <div className="h-10 w-10 overflow-hidden rounded-md bg-white p-0.5">
+                        {p.image_urls?.[0] && (
+                          <img
+                            src={getThumbnailUrl(p.image_urls[0])}
+                            className="h-full w-full object-contain"
+                            loading="lazy"
+                            decoding="async"
+                            alt=""
+                          />
+                        )}
                       </div>
                       <span className="text-label-sm font-medium">{p.name}</span>
                     </td>
@@ -452,8 +508,8 @@ export default function AdminProducts() {
               {existingImages.length > 0 && (
                 <div className="mb-2 flex flex-wrap gap-2">
                   {existingImages.map((url, i) => (
-                    <div key={url} className="relative h-14 w-14 overflow-hidden rounded-md">
-                      <img src={url} className="h-full w-full object-cover" alt="" />
+                    <div key={url} className="relative h-14 w-14 overflow-hidden rounded-md border border-border-soft bg-white p-0.5">
+                      <img src={getThumbnailUrl(url)} className="h-full w-full object-contain" decoding="async" alt="" />
                       <button
                         onClick={() => setExistingImages((imgs) => imgs.filter((_, idx) => idx !== i))}
                         className="absolute right-0 top-0 bg-secondary/80 px-1 text-[10px] text-white"

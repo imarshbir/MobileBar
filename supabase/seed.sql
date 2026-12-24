@@ -20,7 +20,9 @@ insert into public.categories (name, slug, description, filter_config, display_o
   ('Charger Covers', 'charger-covers', 'Personalize the charger you carry everywhere.',
     '["charger_type","brand","color","design"]', 6),
   ('Cable Protectors', 'cable-protectors', 'Keep your cables tangle-free and damage-free.',
-    '["cable_type","design","color"]', 7)
+    '["cable_type","design","color"]', 7),
+  ('Data Cables', 'data-cables', 'Fast-charging and durable data cables for everyday devices.',
+    '["cable_type","brand","color","price"]', 8)
 on conflict (name) do nothing;
 
 -- ---------------------------------------------------------------------

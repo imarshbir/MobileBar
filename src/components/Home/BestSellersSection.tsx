@@ -31,7 +31,7 @@ export default function BestSellersSection() {
       <section className="py-lg">
         <div className="container-page">
           <div className="h-8 bg-surface-container-low rounded w-40 mb-lg"></div>
-          <div className="grid grid-cols-2 gap-md sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+          <div className="grid grid-cols-2 gap-3 sm:gap-md sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
             {Array.from({ length: 5 }).map((_, i) => (
               <div key={i} className="h-48 bg-surface-container-low rounded-lg animate-pulse"></div>
             ))}
@@ -50,7 +50,7 @@ export default function BestSellersSection() {
           <span className="material-symbols-outlined text-primary">local_fire_department</span>
           <h2 className="text-headline-lg !text-2xl text-on-surface">Best Sellers</h2>
         </div>
-        <div className="grid grid-cols-2 gap-md sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+        <div className="grid grid-cols-2 gap-3 sm:gap-md sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
           {products.map((p) => (
             <ProductCard key={p.id} product={p} />
           ))}

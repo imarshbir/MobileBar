@@ -17,10 +17,11 @@ export default function BrandSection() {
       try {
         const { data } = await supabase
           .from('brands')
-          .select('*')
+          .select('id, name, slug, logo_url, display_order, is_active, products!inner(id)')
           .eq('is_active', true)
+          .eq('products.is_active', true)
           .order('name');
-        setBrands((data as Brand[]) ?? []);
+        setBrands((data as unknown as Brand[]) ?? []);
       } catch (error) {
         console.error('Error fetching brands:', error);
       } finally {

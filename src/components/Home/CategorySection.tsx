@@ -12,6 +12,7 @@ const CATEGORY_ICONS: Record<string, string> = {
   'watch-straps': 'watch',
   'charger-covers': 'bolt',
   'cable-protectors': 'cable',
+  'data-cables': 'usb',
 };
 
 export default function CategorySection() {
@@ -23,10 +24,11 @@ export default function CategorySection() {
       try {
         const { data } = await supabase
           .from('categories')
-          .select('*')
+          .select('id, name, slug, description, filter_config, display_order, is_active, products!inner(id)')
           .eq('is_active', true)
+          .eq('products.is_active', true)
           .order('display_order');
-        setCategories((data as Category[]) ?? []);
+        setCategories((data as unknown as Category[]) ?? []);
       } catch (error) {
         console.error('Error fetching categories:', error);
       } finally {

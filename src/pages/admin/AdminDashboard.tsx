@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { supabase } from '@/lib/supabaseClient';
 import { Bestseller } from '@/types';
 import Loader from '@/components/Loader';
+import { getThumbnailUrl } from '@/utils/imageOptimization';
 
 const formatPrice = (n: number) =>
   new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(n);
@@ -103,8 +104,16 @@ export default function AdminDashboard() {
                   <tr key={b.product_id} className="text-on-surface">
                     <td className="flex items-center gap-3 px-4 py-3">
                       <span className="text-caption text-on-surface-variant">#{i + 1}</span>
-                      <div className="h-9 w-9 overflow-hidden rounded-md bg-surface-container-low">
-                        {b.image_urls?.[0] && <img src={b.image_urls[0]} className="h-full w-full object-cover" alt="" />}
+                      <div className="h-9 w-9 overflow-hidden rounded-md bg-white p-0.5">
+                        {b.image_urls?.[0] && (
+                          <img
+                            src={getThumbnailUrl(b.image_urls[0])}
+                            className="h-full w-full object-contain"
+                            loading="lazy"
+                            decoding="async"
+                            alt=""
+                          />
+                        )}
                       </div>
                       <span className="text-label-sm">{b.name}</span>
                     </td>

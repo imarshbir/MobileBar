@@ -4,6 +4,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { useCart } from '@/contexts/CartContext';
 import { useWishlist } from '@/contexts/WishlistContext';
 import { useToast } from '@/components/Toast';
+import { getThumbnailUrl } from '@/utils/imageOptimization';
 
 const formatPrice = (n: number) =>
   new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(n);
@@ -46,13 +47,14 @@ export default function ProductCard({ product }: { product: Product }) {
 
   return (
     <div className="card-surface group flex flex-col overflow-hidden transition hover:shadow-2">
-      <Link to={`/product/${product.id}`} className="relative aspect-square overflow-hidden bg-surface-container-low">
+      <Link to={`/product/${product.id}`} className="relative aspect-square overflow-hidden bg-white p-1.5 sm:p-2">
         {product.image_urls?.[0] ? (
           <img
-            src={product.image_urls[0]}
+            src={getThumbnailUrl(product.image_urls[0])}
             alt={product.name}
-            className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
+            className="h-full w-full object-contain transition duration-300 group-hover:scale-105"
             loading="lazy"
+            decoding="async"
           />
         ) : (
           <div className="flex h-full w-full items-center justify-center text-outline">
@@ -60,23 +62,26 @@ export default function ProductCard({ product }: { product: Product }) {
           </div>
         )}
 
-        <div className="absolute left-3 top-3 flex flex-col gap-1.5">
+        <div className="absolute left-2 top-2 flex flex-col gap-1 sm:left-3 sm:top-3 sm:gap-1.5">
           {hasDiscount && (
-            <span className="rounded-full bg-error px-3 py-1 text-caption font-semibold text-white">
+            <span className="rounded-full bg-error px-2 py-0.5 text-[10px] font-semibold text-white sm:px-2.5 sm:py-1 sm:text-caption">
               -{discountPercent}% OFF
             </span>
           )}
           {product.is_new_arrival && (
-            <span className="rounded-full bg-primary px-3 py-1 text-caption font-semibold text-white">New</span>
+            <span className="rounded-full bg-primary px-2 py-0.5 text-[10px] font-semibold text-white sm:px-2.5 sm:py-1 sm:text-caption">
+              New
+            </span>
           )}
         </div>
 
         <button
           onClick={handleWishlist}
-          className="absolute right-3 top-3 flex h-8 w-8 items-center justify-center rounded-full bg-white/95 shadow-1"
+          aria-label="Toggle wishlist"
+          className="absolute right-2 top-2 flex h-7 w-7 items-center justify-center rounded-full bg-white/95 shadow-1 sm:right-3 sm:top-3 sm:h-8 sm:w-8"
         >
           <span
-            className={`material-symbols-outlined !text-lg ${isWishlisted(product.id) ? 'text-error' : 'text-on-surface-variant'}`}
+            className={`material-symbols-outlined !text-base sm:!text-lg ${isWishlisted(product.id) ? 'text-error' : 'text-on-surface-variant'}`}
             style={{ fontVariationSettings: `'FILL' ${isWishlisted(product.id) ? 1 : 0}` }}
           >
             favorite
@@ -84,28 +89,37 @@ export default function ProductCard({ product }: { product: Product }) {
         </button>
 
         {outOfStock && (
-          <span className="absolute bottom-3 left-3 rounded-full bg-secondary px-3 py-1 text-caption font-semibold uppercase tracking-wide text-white">
+          <span className="absolute bottom-2 left-2 rounded-full bg-secondary px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-white sm:bottom-3 sm:left-3 sm:px-3 sm:py-1 sm:text-caption">
             Out of stock
           </span>
         )}
       </Link>
 
-      <div className="flex flex-1 flex-col gap-2 p-md">
-        {product.brand && <p className="eyebrow">{product.brand.name}</p>}
+      <div className="flex flex-1 flex-col gap-1.5 p-2.5 sm:gap-2 sm:p-md">
+        {product.brand && <p className="eyebrow truncate">{product.brand.name}</p>}
         <Link to={`/product/${product.id}`}>
-          <h3 className="text-headline-md !text-[16px] font-semibold text-on-surface hover:text-primary">{product.name}</h3>
+          <h3 className="line-clamp-2 break-words text-[13px] font-semibold leading-snug text-on-surface hover:text-primary sm:text-[15px]">
+            {product.name}
+          </h3>
         </Link>
 
         {product.compatible_models?.length > 0 && (
-          <p className="text-caption text-on-surface-variant">Fits: {product.compatible_models.slice(0, 2).join(', ')}</p>
+          <p className="line-clamp-1 text-[11px] text-on-surface-variant sm:text-caption">
+            Fits: {product.compatible_models.slice(0, 2).join(', ')}
+          </p>
         )}
 
-        <div className="mt-auto flex items-center justify-between pt-2">
-          <div className="flex items-baseline gap-1.5">
-            <span className="text-headline-md !text-[18px] font-bold text-on-surface">{formatPrice(product.price)}</span>
-            {hasDiscount && <span className="text-caption text-outline line-through">{formatPrice(product.compare_at_price)}</span>}
+        <div className="mt-auto flex items-center justify-between gap-1 pt-1.5 sm:pt-2">
+          <div className="flex flex-wrap items-baseline gap-1 sm:gap-1.5">
+            <span className="text-[15px] font-bold text-on-surface sm:text-[18px]">{formatPrice(product.price)}</span>
+            {hasDiscount && <span className="text-[11px] text-outline line-through sm:text-caption">{formatPrice(product.compare_at_price)}</span>}
           </div>
-          <button onClick={handleAddToCart} disabled={outOfStock} className="btn-primary !px-3 !py-2 !text-caption">
+          <button
+            onClick={handleAddToCart}
+            disabled={outOfStock}
+            aria-label="Add to cart"
+            className="btn-primary shrink-0 !px-2.5 !py-1.5 !text-caption sm:!px-3 sm:!py-2"
+          >
             <span className="material-symbols-outlined !text-base">add_shopping_cart</span>
           </button>
         </div>

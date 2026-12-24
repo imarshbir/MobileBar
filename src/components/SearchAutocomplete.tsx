@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { getThumbnailUrl } from '@/utils/imageOptimization';
 import { supabase } from '@/lib/supabaseClient';
 import { searchProductsCascade } from '@/lib/searchService';
 
@@ -390,10 +391,11 @@ export default function SearchAutocomplete() {
                   >
                     {suggestion.image ? (
                       <img 
-                        src={suggestion.image} 
+                        src={getThumbnailUrl(suggestion.image)} 
                         alt={suggestion.title}
-                        className="w-10 h-10 rounded object-cover"
+                        className="w-10 h-10 rounded bg-white p-0.5 object-contain shrink-0"
                         loading="lazy"
+                        decoding="async"
                       />
                     ) : (
                       <span className="material-symbols-outlined text-outline">shopping_bag</span>

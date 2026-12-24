@@ -2,10 +2,43 @@
 // Location: backend/routes/notifications.ts
 // Purpose: API endpoint to send order shipment notifications
 
-import express, { Router, Request, Response } from 'express';
+import express, { Router, Request, Response, NextFunction } from 'express';
+import { createClient } from '@supabase/supabase-js';
 import { sendOrderShippedNotification, sendBulkOrderNotifications, testEmailConfiguration } from '../services/emailService';
 
 const router: Router = express.Router();
+
+const supabaseAdmin = createClient(
+  process.env.SUPABASE_URL || '',
+  process.env.SUPABASE_SERVICE_ROLE_KEY || ''
+);
+
+async function requireAdmin(req: Request, res: Response, next: NextFunction) {
+  const authHeader = req.headers.authorization;
+  const token = authHeader?.startsWith('Bearer ') ? authHeader.slice(7) : null;
+  if (!token) {
+    return res.status(401).json({ success: false, error: 'Missing Authorization token' });
+  }
+
+  const { data: { user }, error } = await supabaseAdmin.auth.getUser(token);
+  if (error || !user) {
+    return res.status(401).json({ success: false, error: 'Invalid or expired token' });
+  }
+
+  const { data: profile } = await supabaseAdmin
+    .from('profiles')
+    .select('is_admin')
+    .eq('id', user.id)
+    .single();
+
+  if (!profile?.is_admin) {
+    return res.status(403).json({ success: false, error: 'Admin access required' });
+  }
+
+  next();
+}
+
+router.use(requireAdmin);
 
 /**
  * POST /api/notifications/test

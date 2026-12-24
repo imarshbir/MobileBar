@@ -65,7 +65,7 @@ export default function ProductsFromBrand() {
 
         {/* Loading skeleton */}
         {loading ? (
-          <div className="grid grid-cols-2 gap-md sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+          <div className="grid grid-cols-2 gap-3 sm:gap-md sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
             {Array.from({ length: 5 }).map((_, i) => (
               <div key={i} className="rounded-lg border border-border-soft bg-surface-container-low animate-pulse p-md">
                 <div className="h-40 bg-surface-container-high rounded-lg mb-3"></div>
@@ -85,7 +85,7 @@ export default function ProductsFromBrand() {
           </div>
         ) : (
           // Products grid
-          <div className="grid grid-cols-2 gap-md sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+          <div className="grid grid-cols-2 gap-3 sm:gap-md sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
             {products.map((p) => (
               <ProductCard key={p.id} product={p} />
             ))}

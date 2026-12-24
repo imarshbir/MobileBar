@@ -23,10 +23,11 @@ export default function Header() {
   useEffect(() => {
     supabase
       .from('categories')
-      .select('*')
+      .select('id, name, slug, description, filter_config, display_order, is_active, products!inner(id)')
       .eq('is_active', true)
+      .eq('products.is_active', true)
       .order('display_order')
-      .then(({ data }) => setCategories((data as Category[]) ?? []));
+      .then(({ data }) => setCategories((data as unknown as Category[]) ?? []));
   }, []);
 
   useEffect(() => {

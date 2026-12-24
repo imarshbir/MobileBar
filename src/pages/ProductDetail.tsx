@@ -7,7 +7,9 @@ import { useCart } from '@/contexts/CartContext';
 import { useWishlist } from '@/contexts/WishlistContext';
 import { useToast } from '@/components/Toast';
 import ProductCard from '@/components/ProductCard';
+import ProductImageZoom from '@/components/ProductImageZoom';
 import Loader from '@/components/Loader';
+import { getThumbnailUrl } from '@/utils/imageOptimization';
 
 const formatPrice = (n: number) =>
   new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(n);
@@ -135,24 +137,26 @@ export default function ProductDetail() {
       <div className="grid gap-xl lg:grid-cols-2">
         {/* Gallery */}
         <div>
-          <div className="card-surface aspect-square overflow-hidden bg-surface-container-low">
-            {isVideoActive ? (
-              <video src={product.video_url} controls className="h-full w-full object-cover" />
-            ) : media[activeMedia] ? (
-              <img src={media[activeMedia]} alt={product.name} className="h-full w-full object-cover" />
-            ) : (
+          {isVideoActive ? (
+            <div className="card-surface aspect-square overflow-hidden bg-black">
+              <video src={product.video_url} controls className="h-full w-full object-contain" />
+            </div>
+          ) : media[activeMedia] ? (
+            <ProductImageZoom src={media[activeMedia]} alt={product.name} />
+          ) : (
+            <div className="card-surface aspect-square overflow-hidden bg-surface-container-low">
               <div className="flex h-full items-center justify-center text-outline">
                 <span className="material-symbols-outlined !text-5xl">category</span>
               </div>
-            )}
-          </div>
+            </div>
+          )}
           {media.length > 1 && (
-            <div className="mt-3 flex gap-2">
+            <div className="mt-3 flex flex-wrap gap-2">
               {media.map((m, i) => (
                 <button
                   key={m + i}
                   onClick={() => setActiveMedia(i)}
-                  className={`relative h-16 w-16 overflow-hidden rounded-md border-2 ${
+                  className={`relative h-16 w-16 overflow-hidden rounded-md border-2 bg-white p-0.5 ${
                     activeMedia === i ? 'border-primary' : 'border-border-soft'
                   }`}
                 >
@@ -161,7 +165,13 @@ export default function ProductDetail() {
                       <span className="material-symbols-outlined text-white">play_circle</span>
                     </div>
                   ) : (
-                    <img src={m} alt="" className="h-full w-full object-cover" />
+                    <img
+                      src={getThumbnailUrl(m)}
+                      alt=""
+                      className="h-full w-full object-contain"
+                      loading="lazy"
+                      decoding="async"
+                    />
                   )}
                 </button>
               ))}

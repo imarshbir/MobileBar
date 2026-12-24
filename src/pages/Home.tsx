@@ -1,6 +1,7 @@
 import { useSearchParams, Link } from 'react-router-dom';
 import { Suspense, useEffect, useState } from 'react';
 import { searchProductsCascade, ProductSearchHit } from '@/lib/searchService';
+import { getThumbnailUrl } from '@/utils/imageOptimization';
 import HeroSection from '@/components/Home/HeroSection';
 import CategorySection from '@/components/Home/CategorySection';
 import BrandSection from '@/components/Home/BrandSection';
@@ -110,13 +111,14 @@ export default function Home() {
                 to={`/product/${product.id}`}
                 className="group rounded-xl bg-white border border-border-soft overflow-hidden shadow-sm hover:shadow-md transition"
               >
-                <div className="aspect-square bg-surface-container-low overflow-hidden">
+                <div className="aspect-square bg-white p-2 overflow-hidden">
                   {product.image ? (
                     <img
-                      src={product.image}
+                      src={getThumbnailUrl(product.image)}
                       alt={product.name}
-                      className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
+                      className="w-full h-full object-contain group-hover:scale-105 transition duration-300"
                       loading="lazy"
+                      decoding="async"
                     />
                   ) : (
                     <div className="w-full h-full flex items-center justify-center text-outline">

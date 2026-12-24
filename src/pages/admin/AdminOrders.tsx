@@ -37,12 +37,26 @@ interface Product {
   image_urls?: string[];
 }
 
+const EMAIL_TEMPLATE_KEY = 'mb_order_email_template';
+const COMPULSORY_KEYWORDS = ['{{customerName}}', '{{orderId}}'] as const;
+const OPTIONAL_KEYWORDS = ['{{productName}}', '{{trackingNumber}}', '{{shippingService}}'] as const;
+const DEFAULT_EMAIL_TEMPLATE =
+  'Hi {{customerName}},\n\nThank you for shopping with Mobile Bar! Your order #{{orderId}} ({{productName}}) has been shipped via {{shippingService}}.\nTracking Number: {{trackingNumber}}\n\nWe appreciate your business!';
+
 export default function AdminOrders() {
   const [orders, setOrders] = useState<Order[]>([]);
   const [loading, setLoading] = useState(true);
   const [updatingOrderId, setUpdatingOrderId] = useState<string | null>(null);
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
   const [showStatusModal, setShowStatusModal] = useState(false);
+  const [showTemplateModal, setShowTemplateModal] = useState(false);
+  const [emailTemplate, setEmailTemplate] = useState<string>(() => {
+    try {
+      return localStorage.getItem(EMAIL_TEMPLATE_KEY) || DEFAULT_EMAIL_TEMPLATE;
+    } catch {
+      return DEFAULT_EMAIL_TEMPLATE;
+    }
+  });
   const [newStatus, setNewStatus] = useState<Order['status']>('pending');
   const [trackingInfo, setTrackingInfo] = useState({
     trackingNumber: '',
@@ -88,6 +102,13 @@ export default function AdminOrders() {
       const productImage = productData?.image_urls?.[0] || undefined;
       const productName = productData?.name || order.product_name;
 
+      const customMessage = emailTemplate
+        .replace(/\{\{customerName\}\}/g, order.customer_name || 'Customer')
+        .replace(/\{\{orderId\}\}/g, order.id)
+        .replace(/\{\{productName\}\}/g, productName || 'your item')
+        .replace(/\{\{trackingNumber\}\}/g, trackingInfo.trackingNumber || 'N/A')
+        .replace(/\{\{shippingService\}\}/g, trackingInfo.shippingService || 'Courier');
+
       // Call Supabase Edge Function
       const { data, error } = await supabase.functions.invoke('send-order-notification', {
         body: {
@@ -100,6 +121,7 @@ export default function AdminOrders() {
           productName: productName,
           productImage: productImage,
           estimatedDelivery: trackingInfo.estimatedDelivery || undefined,
+          customMessage,
         },
       });
 
@@ -319,11 +341,11 @@ export default function AdminOrders() {
 
       {/* Status Update Modal */}
       {showStatusModal && selectedOrder && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
-          <div className="card-surface max-w-md w-full mx-4 p-6">
-            <h2 className="text-headline-md text-on-surface mb-4">Update Order Status</h2>
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="card-surface flex max-h-[90vh] w-full max-w-md flex-col overflow-hidden p-6">
+            <h2 className="mb-4 shrink-0 text-headline-md text-on-surface">Update Order Status</h2>
 
-            <div className="space-y-4">
+            <div className="flex-1 space-y-4 overflow-y-auto pr-1">
               {/* Order Info */}
               <div className="bg-surface-container-low p-4 rounded-lg">
                 <p className="text-body-sm text-on-surface-variant">Order ID</p>
@@ -415,7 +437,7 @@ export default function AdminOrders() {
             </div>
 
             {/* Buttons */}
-            <div className="mt-6 flex gap-3">
+            <div className="mt-4 flex shrink-0 gap-3 border-t border-border-soft pt-4">
               <button
                 onClick={() => setShowStatusModal(false)}
                 disabled={updatingOrderId === selectedOrder.id}
@@ -429,6 +451,106 @@ export default function AdminOrders() {
                 className="btn-primary flex-1"
               >
                 {updatingOrderId === selectedOrder.id ? 'Updating...' : 'Update Status'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* Floating bottom-right quick button */}
+      <button
+        type="button"
+        onClick={() => setShowTemplateModal(true)}
+        className="fixed bottom-6 right-6 z-40 flex items-center gap-2 rounded-full bg-primary px-4 py-2.5 text-label-sm font-semibold text-white shadow-3 transition hover:bg-primary-deep"
+      >
+        <span className="material-symbols-outlined !text-base">mail</span>
+        Email Template
+      </button>
+
+      {/* Email Template Editor Modal */}
+      {showTemplateModal && (
+        <div
+          className="fixed inset-0 z-[95] flex items-center justify-center bg-secondary/50 p-4"
+          onClick={() => setShowTemplateModal(false)}
+        >
+          <div
+            className="relative w-full max-w-lg rounded-lg bg-white p-6 shadow-3"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              aria-label="Close email template editor"
+              onClick={() => setShowTemplateModal(false)}
+              className="absolute right-4 top-4 flex h-8 w-8 items-center justify-center rounded-full text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface"
+            >
+              <span className="material-symbols-outlined !text-lg">close</span>
+            </button>
+
+            <h2 className="text-headline-md !text-lg text-on-surface">Order Email Message Template</h2>
+
+            {/* Compulsory & optional keywords at top */}
+            <div className="mt-3 rounded-lg border border-border-soft bg-surface-container-low p-3">
+              <p className="text-caption font-semibold text-on-surface">
+                Compulsory keywords (click to insert):
+              </p>
+              <div className="mt-1.5 flex flex-wrap gap-1.5">
+                {COMPULSORY_KEYWORDS.map((kw) => (
+                  <button
+                    key={kw}
+                    type="button"
+                    onClick={() => setEmailTemplate((prev) => `${prev}${prev.endsWith(' ') || prev.endsWith('\n') ? '' : ' '}${kw}`)}
+                    className="rounded border border-primary/40 bg-primary/10 px-2 py-0.5 text-[11px] font-mono font-semibold text-primary hover:bg-primary/20"
+                  >
+                    {kw} *
+                  </button>
+                ))}
+                {OPTIONAL_KEYWORDS.map((kw) => (
+                  <button
+                    key={kw}
+                    type="button"
+                    onClick={() => setEmailTemplate((prev) => `${prev}${prev.endsWith(' ') || prev.endsWith('\n') ? '' : ' '}${kw}`)}
+                    className="rounded border border-border-soft bg-white px-2 py-0.5 text-[11px] font-mono text-on-surface-variant hover:border-primary hover:text-primary"
+                  >
+                    {kw}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Editable message box at bottom */}
+            <div className="mt-4">
+              <label className="mb-1 block text-caption font-medium text-on-surface-variant">
+                Message / Thank-you Note
+              </label>
+              <textarea
+                rows={6}
+                value={emailTemplate}
+                onChange={(e) => setEmailTemplate(e.target.value)}
+                className="input-field w-full resize-y bg-white text-body-sm"
+                placeholder="Write the order notification message..."
+              />
+            </div>
+
+            {/* Save button at bottom-right */}
+            <div className="mt-4 flex justify-end">
+              <button
+                type="button"
+                onClick={() => {
+                  const missing = COMPULSORY_KEYWORDS.filter((kw) => !emailTemplate.includes(kw));
+                  if (missing.length > 0) {
+                    push(`Missing compulsory keyword(s): ${missing.join(', ')}`, 'error');
+                    return;
+                  }
+                  try {
+                    localStorage.setItem(EMAIL_TEMPLATE_KEY, emailTemplate);
+                  } catch {
+                    /* ignore storage errors */
+                  }
+                  push('Email message template saved.', 'success');
+                  setShowTemplateModal(false);
+                }}
+                className="btn-primary"
+              >
+                Save
               </button>
             </div>
           </div>

@@ -2,6 +2,7 @@ import { useNavigate } from 'react-router-dom';
 import { useCart } from '@/contexts/CartContext';
 import { useAuth } from '@/contexts/AuthContext';
 import Loader from '@/components/Loader';
+import { getThumbnailUrl } from '@/utils/imageOptimization';
 
 const formatPrice = (n: number) =>
   new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(n);
@@ -76,9 +77,15 @@ export default function Cart() {
           {items.map((item) => (
             <div key={item.id} className="card-surface flex items-center gap-4 p-4">
               {/* Product Image */}
-              <div className="h-20 w-20 shrink-0 overflow-hidden rounded-md bg-surface-container-low">
+              <div className="h-20 w-20 shrink-0 overflow-hidden rounded-md border border-border-soft bg-white p-1">
                 {item.product?.image_urls?.[0] && (
-                  <img src={item.product.image_urls[0]} alt="" className="h-full w-full object-cover" />
+                  <img
+                    src={getThumbnailUrl(item.product.image_urls[0])}
+                    alt={item.product.name}
+                    className="h-full w-full object-contain"
+                    loading="lazy"
+                    decoding="async"
+                  />
                 )}
               </div>
 

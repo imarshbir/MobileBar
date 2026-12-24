@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useParams, useSearchParams } from 'react-router-dom';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { supabase } from '@/lib/supabaseClient';
 import { Category, Brand, Product } from '@/types';
 import { displayCategoryName } from '@/utils/displayCategoryName';
@@ -10,10 +10,12 @@ type SortKey = 'newest' | 'price_asc' | 'price_desc';
 
 export default function Shop() {
   const { categorySlug } = useParams();
+  const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const brandFilterFromUrl = searchParams.get('brand');
 
   const [category, setCategory] = useState<Category | null>(null);
+  const [allCategories, setAllCategories] = useState<Category[]>([]);
   const [brands, setBrands] = useState<Brand[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
   const [loading, setLoading] = useState(true);
@@ -23,18 +25,31 @@ export default function Shop() {
   const [color, setColor] = useState('all');
   const [maxPrice, setMaxPrice] = useState(5000);
   const [sort, setSort] = useState<SortKey>('newest');
+  const [visibleCount, setVisibleCount] = useState(24);
 
   useEffect(() => {
     (async () => {
       setLoading(true);
-      const [{ data: cat }, { data: brs }] = await Promise.all([
+      const [{ data: cat }, { data: cats }, { data: brs }] = await Promise.all([
         categorySlug
           ? supabase.from('categories').select('*').eq('slug', categorySlug).single()
           : Promise.resolve({ data: null }),
-        supabase.from('brands').select('*').eq('is_active', true).order('display_order'),
+        supabase
+          .from('categories')
+          .select('id, name, slug, description, filter_config, display_order, is_active, products!inner(id)')
+          .eq('is_active', true)
+          .eq('products.is_active', true)
+          .order('display_order'),
+        supabase
+          .from('brands')
+          .select('id, name, slug, logo_url, display_order, is_active, products!inner(id)')
+          .eq('is_active', true)
+          .eq('products.is_active', true)
+          .order('display_order'),
       ]);
       setCategory((cat as Category) ?? null);
-      setBrands((brs as Brand[]) ?? []);
+      setAllCategories((cats as unknown as Category[]) ?? []);
+      setBrands((brs as unknown as Brand[]) ?? []);
       setLoading(false);
     })();
   }, [categorySlug]);
@@ -57,6 +72,7 @@ export default function Shop() {
 
       const { data } = await query;
       setProducts((data as Product[]) ?? []);
+      setVisibleCount(24);
     })();
   }, [category, selectedBrand, material, color, maxPrice, sort, brands]);
 
@@ -81,6 +97,25 @@ export default function Shop() {
             <span className="material-symbols-outlined !text-base text-primary">tune</span>
             Filters
           </p>
+
+          <div>
+            <label className="mb-1.5 block text-caption font-semibold uppercase tracking-wide text-on-surface-variant">Category</label>
+            <select
+              value={categorySlug ?? 'all'}
+              onChange={(e) => {
+                const slug = e.target.value;
+                navigate(slug === 'all' ? '/shop' : `/shop/${slug}`);
+              }}
+              className="input-field bg-white !py-2 text-label-sm"
+            >
+              <option value="all">All Categories</option>
+              {allCategories.map((c) => (
+                <option key={c.id} value={c.slug}>
+                  {displayCategoryName(c)}
+                </option>
+              ))}
+            </select>
+          </div>
 
           {facets.includes('brand') && (
             <div>
@@ -158,11 +193,24 @@ export default function Shop() {
               <p className="text-headline-md !text-lg text-on-surface">No products match these filters.</p>
             </div>
           ) : (
-            <div className="grid grid-cols-2 gap-md sm:grid-cols-3 xl:grid-cols-4">
-              {products.map((p) => (
-                <ProductCard key={p.id} product={p} />
-              ))}
-            </div>
+            <>
+              <div className="grid grid-cols-2 gap-3 sm:gap-md sm:grid-cols-3 xl:grid-cols-4">
+                {products.slice(0, visibleCount).map((p) => (
+                  <ProductCard key={p.id} product={p} />
+                ))}
+              </div>
+              {products.length > visibleCount && (
+                <div className="mt-8 flex justify-center">
+                  <button
+                    type="button"
+                    onClick={() => setVisibleCount((c) => c + 24)}
+                    className="btn-ghost border border-border-soft bg-white px-6 py-2.5"
+                  >
+                    Load more ({products.length - visibleCount} remaining)
+                  </button>
+                </div>
+              )}
+            </>
           )}
         </div>
       </div>
